@@ -1,8 +1,12 @@
 import { Router } from 'express';
 import { PrismaClient, RoleName, BatchStatus, CertificateStatus, AccountStatus } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { authenticate, requireStateAdmin } from '../middleware/auth.js';
 import { triggerCertificateRevokedNotifications } from '../services/notificationService.js';
+import { getQueueStats } from '../queues/jobQueue.js';
+import { addCertificateJob } from '../queues/jobQueue.js';
+import { invalidateCertificateCache } from '../middleware/cache.js';
 
 const router = Router();
 const prisma = new PrismaClient();

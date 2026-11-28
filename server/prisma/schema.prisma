@@ -639,13 +639,19 @@ model CandidateCorrectionRequest {
 }
 
 model PartnerApiKey {
-  id          String    @id @default(uuid())
-  partnerName String
-  apiKey      String    @unique
-  isActive    Boolean   @default(true)
-  expiresAt   DateTime?
-  lastUsedAt  DateTime?
-  createdAt   DateTime  @default(now())
+  id           String               @id @default(uuid())
+  partnerName  String
+  apiKey       String               @unique
+  isActive     Boolean              @default(true)
+  expiresAt    DateTime?
+  lastUsedAt   DateTime?
+  description  String?
+  dailyLimit   Int                  @default(10000)
+  monthlyLimit Int                  @default(300000)
+  allowedIps   String[]             @default([])
+  createdAt    DateTime             @default(now())
+
+  usageLogs    PartnerApiUsageLog[]
 
   @@map("partner_api_keys")
 }
@@ -711,4 +717,43 @@ model Notification {
   @@index([isRead])
   @@index([createdAt])
   @@map("notifications")
+}
+
+model JobExecutionLog {
+  id           String    @id @default(uuid())
+  jobId        String    @unique
+  queueName    String
+  entityType   String
+  entityId     String
+  status       String    @default("PENDING")
+  attempts     Int       @default(0)
+  maxAttempts  Int       @default(3)
+  payload      Json?
+  errorMessage String?   @db.Text
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([queueName, status])
+  @@index([entityId])
+  @@index([createdAt])
+  @@map("job_execution_logs")
+}
+
+model PartnerApiUsageLog {
+  id           String        @id @default(uuid())
+  partnerId    String
+  endpoint     String
+  method       String        @default("GET")
+  responseCode Int           @default(200)
+  responseMs   Int           @default(0)
+  requestIp    String?
+  createdAt    DateTime      @default(now())
+
+  partner      PartnerApiKey @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  @@index([partnerId, createdAt])
+  @@index([createdAt])
+  @@map("partner_api_usage_logs")
 }

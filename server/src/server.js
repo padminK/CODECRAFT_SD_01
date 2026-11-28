@@ -5,6 +5,9 @@ import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import dotenv from 'dotenv';
 import pool from './db.js';
+import { requestLogger } from './middleware/requestLogger.js';
+import { generalApiLimiter, authLimiter } from './middleware/rateLimiter.js';
+import { startWorkers } from './workers/workerRegistry.js';
 
 // Route handlers
 import authRoutes from './routes/authRoutes.js';
@@ -23,15 +26,16 @@ const PORT = process.env.PORT || 5000;
 
 // Security & Parsing Middlewares
 app.use(helmet());
-app.use(
-  cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
-    credentials: true,
-  })
-);
-app.use(express.json());
+app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173', credentials: true }));
+app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
-app.use(morgan('dev'));
+// Structured request logger (replaces morgan in production)
+app.use(requestLogger);
+if (process.env.NODE_ENV !== 'production') app.use(morgan('dev'));
+// Global rate limiter (protects all /api routes)
+app.use('/api', generalApiLimiter);
+// Stricter rate limit on auth endpoints
+app.use('/api/auth/login', authLimiter);
 
 // 1. Common Authentication Routes (All Roles)
 app.use('/api/auth', authRoutes);
@@ -60,17 +64,21 @@ app.use('/api/partner', publicRoutes);
 app.get('/api/health', async (req, res) => {
   try {
     const dbRes = await pool.query('SELECT NOW()');
-    res.json({
-      status: 'healthy',
-      serverTime: new Date().toISOString(),
-      databaseTime: dbRes.rows[0].now,
-    });
+    res.json({ status: 'healthy', serverTime: new Date().toISOString(), databaseTime: dbRes.rows[0].now });
   } catch (error) {
-    res.status(500).json({
-      status: 'error',
-      message: 'Database connection failed',
-      error: error.message,
-    });
+    res.status(500).json({ status: 'error', message: 'Database connection failed', error: error.message });
+  }
+});
+
+// Detailed health check for monitoring
+app.get('/api/health/detailed', async (req, res) => {
+  try {
+    const { getSystemHealth } = await import('./services/healthService.js');
+    const health = await getSystemHealth();
+    const statusCode = health.status === 'unhealthy' ? 503 : 200;
+    res.status(statusCode).json(health);
+  } catch (err) {
+    res.status(500).json({ status: 'error', error: err.message });
   }
 });
 
@@ -101,4 +109,6 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
+  // Start background workers (gracefully handles Redis unavailability)
+  startWorkers().catch(err => console.warn('[Workers] Could not start:', err.message));
 });
