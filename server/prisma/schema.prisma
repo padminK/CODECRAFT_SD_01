@@ -1,0 +1,714 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum RoleName {
+  STATE_ADMIN
+  DISTRICT_OFFICER
+  QUALITY_OFFICER
+  TRAINING_CENTRE
+  TRAINING_CENTRE_ADMIN
+  TRAINING_CENTRE_STAFF
+}
+
+enum AccountStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum CourseLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  DIPLOMA
+  VOCATIONAL
+}
+
+enum BatchStatus {
+  DRAFT
+  DATA_UPLOADED
+  SUBMITTED_TO_DISTRICT
+  UNDER_QUALITY_REVIEW
+  QUALITY_REJECTED
+  QUALITY_APPROVED
+  UNDER_DISTRICT_REVIEW
+  DISTRICT_REJECTED
+  DO_RETURNED
+  DO_REJECTED
+  QO_REJECTED
+  APPROVED_FOR_ISSUANCE
+  CERTIFICATES_GENERATING
+  COMPLETED
+}
+
+enum UploadStatus {
+  PENDING
+  PROCESSING
+  VALIDATED
+  FAILED
+  PARTIALLY_VALID
+}
+
+enum CandidateBatchStatus {
+  ENROLLED
+  ATTENDANCE_FAILED
+  EXAM_FAILED
+  ELIGIBLE_FOR_CERTIFICATE
+  CERTIFIED
+  REJECTED
+}
+
+enum CertificateStatus {
+  DRAFT
+  ISSUED
+  REVOKED
+  EXPIRED
+}
+
+enum VerificationMethod {
+  QR_SCAN
+  DIRECT_URL
+  REGISTRATION_NO_SEARCH
+  API_INTEGRATION
+}
+
+model User {
+  id                  String                      @id @default(uuid())
+  email               String                      @unique
+  phone               String?                     @unique
+  passwordHash        String
+  fullName            String
+  avatarUrl           String?
+  status              AccountStatus               @default(ACTIVE)
+  isEmailVerified     Boolean                     @default(true)
+  isPhoneVerified     Boolean                     @default(true)
+  lastLoginAt         DateTime?
+  
+  userRoles           UserRole[]
+  districtAssignments UserDistrictAssignment[]
+  refreshTokens       RefreshToken[]
+  trainingCentreUsers TrainingCentreUser[]
+  batchUploads        BatchUpload[]               @relation("UploaderUser")
+  batchReviews        BatchApprovalHistory[]      @relation("ReviewerUser")
+  auditLogs           AuditLog[]                  @relation("AuditUser")
+  candidateProfile    CandidateProfile?
+  notifications       Notification[]
+
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+
+  @@index([email])
+  @@index([status])
+  @@map("users")
+}
+
+model Role {
+  id          String     @id @default(uuid())
+  name        RoleName   @unique
+  description String?
+  permissions String[]
+  userRoles   UserRole[]
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@map("roles")
+}
+
+model UserRole {
+  id         String   @id @default(uuid())
+  userId     String
+  roleId     String
+  assignedBy String?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, roleId])
+  @@index([userId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model District {
+  id                  String                    @id @default(uuid())
+  name                String                    @unique
+  code                String                    @unique
+  state               String                    @default("National")
+  isActive            Boolean                   @default(true)
+
+  officerAssignments UserDistrictAssignment[]
+  trainingCentres     TrainingCentre[]
+
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+
+  @@index([name])
+  @@index([code])
+  @@map("districts")
+}
+
+model UserDistrictAssignment {
+  id          String   @id @default(uuid())
+  userId      String
+  districtId  String
+  assignedBy  String
+  isActive    Boolean  @default(true)
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  district    District @relation(fields: [districtId], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, districtId])
+  @@index([userId])
+  @@index([districtId])
+  @@map("user_district_assignments")
+}
+
+model RefreshToken {
+  id          String    @id @default(uuid())
+  tokenHash   String    @unique
+  userId      String
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  replacedBy  String?
+  ipAddress   String?
+  userAgent   String?
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+  @@index([tokenHash])
+  @@map("refresh_tokens")
+}
+
+model TrainingCentre {
+  id              String               @id @default(uuid())
+  code            String               @unique
+  name            String
+  districtId      String
+  address         String
+  pincode         String
+  contactEmail    String
+  contactPhone    String
+  accreditationNo String               @unique
+  isActive        Boolean              @default(true)
+
+  district        District             @relation(fields: [districtId], references: [id], onDelete: Restrict)
+  staff           TrainingCentreUser[]
+  branches        TrainingCentreBranch[]
+  batches         Batch[]
+
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@index([districtId])
+  @@index([code])
+  @@map("training_centres")
+}
+
+model TrainingCentreUser {
+  id                String                @id @default(uuid())
+  userId            String
+  trainingCentreId  String
+  branchId          String?
+  designation       String?
+  isPrimaryContact  Boolean               @default(false)
+
+  user              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trainingCentre    TrainingCentre        @relation(fields: [trainingCentreId], references: [id], onDelete: Cascade)
+  branch            TrainingCentreBranch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  createdAt         DateTime              @default(now())
+
+  @@unique([userId, trainingCentreId])
+  @@index([userId])
+  @@index([trainingCentreId])
+  @@index([branchId])
+  @@map("training_centre_users")
+}
+
+model TrainingCentreBranch {
+  id               String               @id @default(uuid())
+  trainingCentreId String
+  name             String
+  code             String
+  address          String?
+  city             String?
+  contactEmail     String?
+  contactPhone     String?
+  isActive         Boolean              @default(true)
+
+  trainingCentre   TrainingCentre       @relation(fields: [trainingCentreId], references: [id], onDelete: Cascade)
+  staff            TrainingCentreUser[]
+  batches          Batch[]
+  candidates       BatchCandidate[]
+
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  @@unique([trainingCentreId, code])
+  @@index([trainingCentreId])
+  @@index([code])
+  @@map("training_centre_branches")
+}
+
+model Course {
+  id               String         @id @default(uuid())
+  code             String         @unique
+  title            String
+  description      String?
+  level            CourseLevel    @default(VOCATIONAL)
+  durationHours    Int
+  minPassingMarks  Decimal        @db.Decimal(5, 2) @default(40.00)
+  minAttendancePct Decimal        @db.Decimal(5, 2) @default(75.00)
+  hasPractical     Boolean        @default(true)
+  ownerType        String         @default("STATE_ADMIN")
+  ownerId          String?
+  isActive         Boolean        @default(true)
+
+  batches          Batch[]
+  rules            CourseRule[]
+  certificateTemplates CertificateTemplate[]
+
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([code])
+  @@map("courses")
+}
+
+model Batch {
+  id                  String                 @id @default(uuid())
+  batchNumber         String                 @unique
+  name                String
+  trainingCentreId    String
+  branchId            String?
+  courseId            String
+  startDate           DateTime
+  endDate             DateTime
+  description         String?
+  status              BatchStatus            @default(DRAFT)
+  totalCandidates     Int                    @default(0)
+  passedCandidates    Int                    @default(0)
+  ineligibleCandidates Int                   @default(0)
+  invalidCandidates   Int                    @default(0)
+
+  trainingCentre      TrainingCentre         @relation(fields: [trainingCentreId], references: [id], onDelete: Restrict)
+  branch              TrainingCentreBranch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  course              Course                 @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  courseRuleId        String?
+  courseRuleVersion   Int                    @default(1)
+  courseRule          CourseRule?            @relation(fields: [courseRuleId], references: [id])
+  submittedAt         DateTime?
+  candidates          BatchCandidate[]
+  uploads             BatchUpload[]
+  validationErrors    BatchValidationError[]
+  approvalHistory     BatchApprovalHistory[]
+  certificates        Certificate[]
+  validationHistory   CandidateValidationHistory[]
+  notifications       Notification[]
+
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  @@index([trainingCentreId])
+  @@index([branchId])
+  @@index([courseId])
+  @@index([status])
+  @@map("batches")
+}
+
+model BatchUpload {
+  id                 String                 @id @default(uuid())
+  batchId            String
+  uploadedById       String
+  originalFileName   String
+  storedFileUrl      String
+  mimeType           String
+  fileSizeBytes      Int
+  status             UploadStatus           @default(PENDING)
+  totalRows          Int                    @default(0)
+  validRows          Int                    @default(0)
+  errorRows          Int                    @default(0)
+  processedAt        DateTime?
+
+  batch              Batch                  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  uploadedBy         User                   @relation("UploaderUser", fields: [uploadedById], references: [id])
+  validationErrors   BatchValidationError[]
+
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  @@index([batchId])
+  @@index([uploadedById])
+  @@map("batch_uploads")
+}
+
+model CourseRule {
+  id                         String      @id @default(uuid())
+  courseId                   String
+  version                    Int         @default(1)
+  minAttendancePct           Decimal     @db.Decimal(5, 2) @default(75.00)
+  minPassingMarks            Decimal     @db.Decimal(5, 2) @default(40.00)
+  maxMarks                   Decimal     @db.Decimal(5, 2) @default(100.00)
+  minTheoryMarks             Decimal?    @db.Decimal(5, 2) @default(40.00)
+  maxTheoryMarks             Decimal?    @db.Decimal(5, 2) @default(100.00)
+  minPracticalMarks          Decimal?    @db.Decimal(5, 2) @default(40.00)
+  maxPracticalMarks          Decimal?    @db.Decimal(5, 2) @default(100.00)
+  requireTrainingCompletion Boolean     @default(true)
+  requiresDob                Boolean     @default(false)
+  effectiveFrom              DateTime    @default(now())
+  isActive                   Boolean     @default(true)
+
+  course                     Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batches                    Batch[]
+
+  createdAt                  DateTime    @default(now())
+  updatedAt                  DateTime    @updatedAt
+
+  @@unique([courseId, version])
+  @@index([courseId])
+  @@map("course_rules")
+}
+
+model BatchValidationError {
+  id            String       @id @default(uuid())
+  batchUploadId String?
+  batchId       String?
+  rowNumber     Int
+  columnName    String?
+  providedValue String?
+  errorMessage  String
+  errorCode     String?
+
+  batchUpload   BatchUpload? @relation(fields: [batchUploadId], references: [id], onDelete: Cascade)
+  batch         Batch?       @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  createdAt     DateTime     @default(now())
+
+  @@index([batchUploadId])
+  @@index([batchId])
+  @@map("batch_validation_errors")
+}
+
+model CandidateProfile {
+  id             String           @id @default(uuid())
+  userId         String           @unique
+  registrationNo String           @unique
+  dateOfBirth    DateTime?
+  gender         String?
+  guardianName   String?
+  address        String?
+
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  batchRecords   BatchCandidate[]
+
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([registrationNo])
+  @@map("candidate_profiles")
+}
+
+model BatchCandidate {
+  id                        String               @id @default(uuid())
+  batchId                   String
+  branchId                  String?
+  candidateProfileId        String?
+  candidateCode             String?
+  candidateName             String
+  candidateEmail            String?
+  candidatePhone            String?
+  dob                       DateTime?
+  
+  attendancePct             Decimal?             @db.Decimal(5, 2)
+  theoryMarks               Decimal?             @db.Decimal(5, 2)
+  practicalMarks            Decimal?             @db.Decimal(5, 2)
+  totalMarks                Decimal?             @db.Decimal(5, 2)
+  maxMarks                  Decimal?             @db.Decimal(5, 2) @default(100.00)
+  grade                     String?
+  status                    CandidateBatchStatus @default(ENROLLED)
+  isApproved                Boolean              @default(false)
+  rejectionReason           String?
+  rowNumber                 Int?
+
+  trainingCompleted         Boolean              @default(true)
+  trainingCompletionStatus  String               @default("COMPLETED") // COMPLETED, INCOMPLETE, EXEMPTED
+  dataValidationStatus      String               @default("VALID")     // VALID, INVALID
+  trainingEligibility       String               @default("SATISFIED") // SATISFIED, FAILED, NOT_APPLICABLE
+  attendanceEligibility     String               @default("SATISFIED") // SATISFIED, FAILED
+  theoryEligibility         String               @default("SATISFIED") // SATISFIED, FAILED, NOT_APPLICABLE
+  practicalEligibility      String               @default("SATISFIED") // SATISFIED, FAILED, NOT_APPLICABLE
+  finalEligibility          String               @default("ELIGIBLE")  // ELIGIBLE, INELIGIBLE, INVALID
+  failureReasons            String[]             @default([])
+  validationDetails         Json?
+
+  batch                     Batch                @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  branch                    TrainingCentreBranch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  candidateProfile          CandidateProfile?    @relation(fields: [candidateProfileId], references: [id], onDelete: SetNull)
+  certificate               Certificate?
+  correctionRequests        CandidateCorrectionRequest[]
+
+  createdAt                 DateTime             @default(now())
+  updatedAt                 DateTime             @updatedAt
+
+  @@index([batchId])
+  @@index([branchId])
+  @@index([candidateEmail])
+  @@index([status])
+  @@index([finalEligibility])
+  @@map("batch_candidates")
+}
+
+model CandidateValidationHistory {
+  id                    String   @id @default(uuid())
+  batchId               String
+  candidateId           String?
+  candidateEmail        String?
+  candidateName         String
+  rowNumber             Int?
+  validationAttempt     Int      @default(1)
+  dataValidationStatus  String   // VALID, INVALID
+  trainingEligibility   String   // SATISFIED, FAILED, NOT_APPLICABLE
+  attendanceEligibility String   // SATISFIED, FAILED
+  theoryEligibility     String   // SATISFIED, FAILED, NOT_APPLICABLE
+  practicalEligibility  String   // SATISFIED, FAILED, NOT_APPLICABLE
+  finalEligibility      String   // ELIGIBLE, INELIGIBLE, INVALID
+  failureReasons        String[] @default([])
+  measuredValues        Json     // { attendancePct, theoryMarks, practicalMarks, totalMarks, trainingCompleted }
+  requiredThresholds    Json     // { minAttendancePct, minPassingMarks, minTheoryMarks, minPracticalMarks, courseRuleVersion }
+  courseRuleVersion     Int      @default(1)
+  createdAt             DateTime @default(now())
+
+  batch                 Batch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId])
+  @@index([candidateEmail])
+  @@map("candidate_validation_history")
+}
+
+model BatchApprovalHistory {
+  id           String      @id @default(uuid())
+  batchId      String
+  reviewerId   String
+  fromStatus   BatchStatus
+  toStatus     BatchStatus
+  action       String
+  remarks      String?
+  metadata     Json?
+
+  batch        Batch       @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  reviewer     User        @relation("ReviewerUser", fields: [reviewerId], references: [id], onDelete: Restrict)
+
+  createdAt    DateTime    @default(now())
+
+  @@index([batchId])
+  @@index([reviewerId])
+  @@map("batch_approval_history")
+}
+
+model CertificateTemplate {
+  id           String        @id @default(uuid())
+  name         String
+  courseId     String?
+  layoutConfig Json
+  isActive     Boolean       @default(true)
+
+  course       Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  certificates Certificate[]
+
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@map("certificate_templates")
+}
+
+model Certificate {
+  id                 String                  @id @default(uuid())
+  certificateNumber  String                  @unique
+  verificationToken  String                  @unique @default(uuid())
+  uniqueHash         String                  @unique
+  qrCodeUrl          String?
+  pdfUrl             String?
+  status             CertificateStatus       @default(ISSUED)
+  issuedAt           DateTime                @default(now())
+  revokedAt          DateTime?
+  revocationReason   String?
+  revokedBy          String?
+
+  batchId            String
+  batchCandidateId   String                  @unique
+  templateId         String?
+
+  batch              Batch                   @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  batchCandidate     BatchCandidate          @relation(fields: [batchCandidateId], references: [id], onDelete: Restrict)
+  template           CertificateTemplate?    @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  verifications      CertificateVerification[]
+  notifications      Notification[]
+
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  @@index([certificateNumber])
+  @@index([verificationToken])
+  @@index([uniqueHash])
+  @@index([status])
+  @@map("certificates")
+}
+
+model CertificateVerification {
+  id                 String             @id @default(uuid())
+  certificateId      String
+  method             VerificationMethod @default(QR_SCAN)
+  verifierIp         String?
+  verifierUserAgent  String?
+  verifierLocation   String?
+  isAuthentic        Boolean            @default(true)
+  verifiedAt         DateTime           @default(now())
+
+  certificate        Certificate        @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+
+  @@index([certificateId])
+  @@index([verifiedAt])
+  @@map("certificate_verifications")
+}
+
+model AuditLog {
+  id           String    @id @default(uuid())
+  userId       String?
+  action       String
+  entityType   String
+  entityId     String?
+  details      Json?
+  ipAddress    String?
+  userAgent    String?
+
+  user         User?     @relation("AuditUser", fields: [userId], references: [id], onDelete: SetNull)
+
+  createdAt    DateTime  @default(now())
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model EventOutbox {
+  id           String    @id @default(uuid())
+  eventName    String
+  payload      Json
+  isPublished  Boolean   @default(false)
+  publishedAt  DateTime?
+  retryCount   Int       @default(0)
+
+  createdAt    DateTime  @default(now())
+
+  @@index([isPublished])
+  @@map("event_outbox")
+}
+
+model CandidateCorrectionRequest {
+  id             String         @id @default(uuid())
+  candidateId    String
+  candidate      BatchCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  requestedField String
+  currentValue   String
+  requestedValue String
+  reason         String
+  status         String         @default("PENDING") // PENDING, APPROVED, REJECTED
+  reviewedById   String?
+  reviewRemarks  String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([candidateId])
+  @@map("candidate_correction_requests")
+}
+
+model PartnerApiKey {
+  id          String    @id @default(uuid())
+  partnerName String
+  apiKey      String    @unique
+  isActive    Boolean   @default(true)
+  expiresAt   DateTime?
+  lastUsedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@map("partner_api_keys")
+}
+
+model BatchAggregationRule {
+  id               String   @id @default(uuid())
+  name             String
+  aggregationLevel String   @default("BATCH") // "BATCH", "BRANCH", "TRAINING_CENTRE", "COURSE", "PROGRAMME"
+  minBatchSize     Int?
+  maxBatchSize     Int?
+  allowCrossBranch Boolean  @default(false)
+  courseId         String?
+  trainingCentreId String?
+  isActive         Boolean  @default(true)
+  description      String?
+
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([aggregationLevel])
+  @@index([courseId])
+  @@index([trainingCentreId])
+  @@map("batch_aggregation_rules")
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model Notification {
+  id                   String             @id @default(uuid())
+  recipientEmail       String
+  recipientUserId      String?
+  role                 String?
+  subject              String
+  message              String             @db.Text
+  htmlContent          String?            @db.Text
+  notificationType     String
+  relatedBatchId       String?
+  relatedCertificateId String?
+  status               NotificationStatus @default(PENDING)
+  errorMessage         String?            @db.Text
+  retryCount           Int                @default(0)
+  isRead               Boolean            @default(false)
+  readAt               DateTime?
+  sentAt               DateTime?
+
+  recipientUser        User?              @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
+  relatedBatch         Batch?             @relation(fields: [relatedBatchId], references: [id], onDelete: SetNull)
+  relatedCertificate   Certificate?       @relation(fields: [relatedCertificateId], references: [id], onDelete: SetNull)
+
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  @@index([recipientUserId])
+  @@index([recipientEmail])
+  @@index([status])
+  @@index([notificationType])
+  @@index([relatedBatchId])
+  @@index([relatedCertificateId])
+  @@index([isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
